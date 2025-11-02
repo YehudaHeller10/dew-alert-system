@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>הרשמה למערכת חיזוי טל</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <style>
+        body { background-color: #f8f9fa; }
+        .container { max-width: 1000px; margin-top: 20px; }
+        .card { padding: 20px; }
+        #map { height: 420px; width: 100%; margin-bottom: 15px; }
+        .form-map-row { display: flex; gap: 20px; flex-wrap: wrap-reverse; }
+        .form-column { flex: 1 1 360px; }
+        .map-column { flex: 1 1 560px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card shadow-sm">
+            <h2 class="text-center mb-4">הרשמה למערכת התראות טל</h2>
+
+            {% with messages = get_flashed_messages(with_categories=true) %}
+              {% if messages %}
+                {% for category, message in messages %}
+                  <div class="alert alert-{{ 'danger' if category == 'error' else 'success' }}" role="alert">
+                    {{ message }}
+                  </div>
+                {% endfor %}
+              {% endif %}
+            {% endwith %}
+
+            <div class="form-map-row">
+                <div class="form-column">
+                    <form action="/register" method="POST" id="registrationForm">
+                        <div class="mb-3">
+                            <label for="first_name" class="form-label">שם פרטי</label>
+                            <input type="text" class="form-control" id="first_name" name="first_name" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="last_name" class="form-label">שם משפחה</label>
+                            <input type="text" class="form-control" id="last_name" name="last_name" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="email" class="form-label">כתובת אימייל</label>
+                            <input type="email" class="form-control" id="email" name="email" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="phone" class="form-label">מספר טלפון</label>
+                            <input type="tel" class="form-control" id="phone" name="phone">
+                        </div>
+                        <div class="mb-3">
+                            <label for="station_id" class="form-label">בחר תחנה מטאורולוגית קרובה</label>
+                            <select class="form-select" id="station_id" name="station_id" required>
+                                <option value="" disabled selected>-- בחר מהרשימה או מהמצביע על המפה --</option>
+                                {% for station in stations %}
+                                    <option value="{{ station.id }}|{{ station.name }}">{{ station.name }} (ID: {{ station.id }})</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text">ניתן גם ללחוץ על תחנה במפה כדי לבחור אותה.</div>
+                        </div>
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary btn-lg">הרשמה</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="map-column">
+                    <div id="map"></div>
+                    <div class="text-muted small">לחיצה על סמל תחנה במפה תבחר אותה בטופס.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // Stations data passed from server
+        const stations = {{ stations|tojson }};
+
+        function initMap() {
+            // Find a default center from the first station that has coordinates
+            let defaultCenter = [31.5, 34.8]; // Israel fallback
+            for (const s of stations) {
+                if (s.lat && s.lon) { defaultCenter = [s.lat, s.lon]; break; }
+                if (s.location && s.location.coordinates) {
+                    const coords = s.location.coordinates;
+                    if (Array.isArray(coords) && coords.length >= 2) {
+                        defaultCenter = [coords[1], coords[0]];
+                        break;
+                    }
+                }
+            }
+
+            const map = L.map('map').setView(defaultCenter, 8);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 18,
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(map);
+
+            // Map of stationId -> marker
+            const stationMarkers = {};
+
+            // Add markers for stations that have coordinates
+            stations.forEach(station => {
+                let lat = station.lat || null;
+                let lon = station.lon || null;
+
+                if ((!lat || !lon) && station.location) {
+                    const loc = station.location;
+                    if (Array.isArray(loc.coordinates) && loc.coordinates.length >= 2) {
+                        lon = loc.coordinates[0];
+                        lat = loc.coordinates[1];
+                    } else if (loc.latitude && loc.longitude) {
+                        lat = loc.latitude;
+                        lon = loc.longitude;
+                    }
+                }
+
+                if (lat && lon) {
+                    const marker = L.marker([lat, lon]).addTo(map);
+                    marker.bindPopup(`<strong>${station.name}</strong><br>ID: ${station.id}<br><button onclick="selectStationFromMap('${station.id}', '${station.name}')" class='btn btn-sm btn-primary mt-2'>בחר תחנה זו</button>`);
+                    stationMarkers[station.id] = marker;
+                }
+            });
+
+            // When user clicks the popup button, set the select value
+            window.selectStationFromMap = function(id, name) {
+                const select = document.getElementById('station_id');
+                const val = `${id}|${name}`;
+                for (let i=0; i < select.options.length; i++) {
+                    if (select.options[i].value === val) {
+                        select.selectedIndex = i;
+                        select.dispatchEvent(new Event('change'));
+                        break;
+                    }
+                }
+                document.getElementById('registrationForm').scrollIntoView({behavior: 'smooth'});
+            }
+
+            // When user changes select, center map on station marker
+            document.getElementById('station_id').addEventListener('change', function() {
+                const val = this.value;
+                if (!val) return;
+                const [id] = val.split('|',2);
+                const m = stationMarkers[id];
+                if (m) {
+                    map.setView(m.getLatLng(), 12);
+                    m.openPopup();
+                }
+            });
+        }
+
+        // Ensure Leaflet is loaded; if blocked/slow, try a fallback CDN then initialize the map
+        function ensureLeafletAndInit() {
+            if (window.L) { initMap(); return; }
+            let attempts = 0;
+            const checker = setInterval(() => {
+                attempts++;
+                if (window.L) {
+                    clearInterval(checker);
+                    initMap();
+                    return;
+                }
+                if (attempts >= 6) { // after ~3 seconds try fallback
+                    clearInterval(checker);
+                    // load CSS fallback
+                    const css = document.createElement('link');
+                    css.rel = 'stylesheet';
+                    css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';
+                    document.head.appendChild(css);
+                    // load JS fallback
+                    const s = document.createElement('script');
+                    s.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+                    s.onload = function() { initMap(); };
+                    s.onerror = function() { console.error('Failed to load Leaflet from fallback CDN.'); };
+                    document.body.appendChild(s);
+                }
+            }, 500);
+        }
+
+        ensureLeafletAndInit();
+
+    </script>
+</body>
+</html>
